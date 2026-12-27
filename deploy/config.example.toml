@@ -1,0 +1,17 @@
+# 相对路径基于本配置文件所在目录。目录需可写，每个实例使用独立的状态文件。
+state_file = "state.json"
+
+[honor]
+# 对接 https://github.com/cute-rui/honor-push-sdk 的业务网关。
+# 先用已绑定的安装 ID 替换示例值，再改成 true。
+enabled = false
+origin = "http://127.0.0.1:8080"
+device_id = "replace_with_installation_id"
+
+# 取消下行注释可从文件读取一行网关业务密钥，否则使用环境变量 PUSH_API_KEY。
+# api_key_file = "push.key"
+
+# 首次成功采集只建立基线。设为 true 时会推送仍在等待确认的预告。
+notify_on_first_run = false
+# 设为 true 可额外接收重置卡发放动态。
+include_credits = false

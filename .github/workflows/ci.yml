@@ -1,0 +1,68 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      live_sources:
+        description: Also query public feeds without any push credentials
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Build, test and verify / linux-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      ARCH: ${{ matrix.arch }}
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build locked release
+        run: cargo build --release --locked
+      - name: Test
+        run: cargo test --release --locked --all-targets
+      - name: Check formatting and lint
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --release --all-targets --locked -- -D warnings
+      - name: Package and verify the extracted binary against mock feeds and gateway
+        run: |
+          mkdir -p dist unpack
+          install -m 0755 target/release/tibo-reset dist/
+          cp deploy/*.example deploy/config.example.toml README.md dist/
+          archive="tibo-reset-linux-$ARCH.tar.gz"
+          tar -C dist -czf "$archive" .
+          sha256sum "$archive" > "$archive.sha256"
+          sha256sum -c "$archive.sha256"
+          tar -C unpack -xzf "$archive"
+          unpack/tibo-reset --version
+          TIBO_BIN="$PWD/unpack/tibo-reset" TIBO_CONFIG="$PWD/unpack/config.example.toml" \
+            cargo test --locked --release --test cron
+      - name: Read public sources without state or push
+        if: inputs.live_sources && matrix.arch == 'amd64'
+        run: |
+          unpack/tibo-reset --json | tee snapshot.json
+          jq -e '.sources | length >= 1' snapshot.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tibo-reset-linux-${{ matrix.arch }}
+          path: tibo-reset-linux-*.tar.gz*
+          if-no-files-found: error
+          compression-level: 0

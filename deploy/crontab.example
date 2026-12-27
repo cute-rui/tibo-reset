@@ -1,0 +1,2 @@
+# 用户 crontab（crontab -e），按实际安装位置修改路径。
+*/3 * * * * /opt/tibo-reset/tibo-reset --config /var/lib/tibo-reset/config.toml --changes-only

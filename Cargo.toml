@@ -1,0 +1,22 @@
+[package]
+name = "tibo-reset"
+version = "0.1.0"
+edition = "2024"
+repository = "https://github.com/cute-rui/tibo-reset"
+description = "One-shot Codex reset monitor for external cron and Honor Push"
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+honor-push-sdk = { git = "https://github.com/cute-rui/honor-push-sdk", rev = "2ea48b01abd0ce1f37e82a39599541c3a610d5e1" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+toml = "0.9"
+
+[profile.release]
+strip = true

@@ -1,0 +1,9 @@
+/target/
+/config.toml
+*.key
+*.env
+.env*
+*.log
+*.lock.tmp
+/state*
+/__pycache__/
