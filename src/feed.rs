@@ -295,11 +295,100 @@ pub async fn fetch(
     url: &str,
     parse: fn(&Value, Time) -> Result<Report>,
 ) -> Result<Report> {
-    let mut response = client.get(url).send().await?.error_for_status()?;
+    let mut response = client
+        .get(url)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await?
+        .error_for_status()?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         ensure!(bytes.len() + chunk.len() <= 1024 * 1024, "响应过大");
         bytes.extend_from_slice(&chunk);
     }
     parse(&serde_json::from_slice(&bytes)?, now())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn at() -> Time {
+        timestamp(&json!("2026-12-26T16:00:00Z")).unwrap()
+    }
+
+    #[test]
+    fn forecast_is_not_an_announcement_or_a_missing_field() {
+        let mut payload = json!({
+            "meta":{"generated_at":at()},
+            "data":{"latest_reset":null,"active_watch":{"level":"strong"}}
+        });
+        assert!(codex(&payload, at()).is_err());
+        payload["data"]["scheduled_reset"] = Value::Null;
+        assert_eq!(codex(&payload, at()).unwrap().events, Events::default());
+    }
+
+    #[test]
+    fn one_post_can_refer_to_two_rounds() {
+        let post = json!({"id":"123","reset_type":"regular",
+            "announced_at":"2026-12-26T15:00:00Z","scheduled_for":"2026-12-26T22:34:01Z",
+            "source":{"type":"x_post","url":"https://x.com/thsottiaux/status/123"}});
+        let payload = json!({"data":{"latest_reset":post,"scheduled_reset":post},"meta":{"generated_at":at()}});
+        let events = codex(&payload, at()).unwrap().events;
+        let latest = events.latest.unwrap();
+        let current = events.current.unwrap();
+        assert_eq!(latest.id, current.id);
+        assert_eq!(latest.state, State::Executed);
+        assert_eq!(current.state, State::Announced);
+        assert!(current.to_string().contains("12-27 06:34"));
+    }
+
+    #[test]
+    fn passing_the_estimated_window_is_not_confirmation() {
+        let mut item = json!({"type":"direct_reset","id":"a","status":"announced",
+            "estimate":{"from":"2026-12-26T23:30:00+08:00","through":"2026-12-27T01:00:00+08:00"}});
+        let in_window = haihot_event(&item, at()).unwrap();
+        assert_eq!(in_window.state, State::Window);
+        assert!(in_window.to_string().contains("12-26 23:30–12-27 01:00"));
+        let after = at() + TimeDelta::hours(1);
+        assert_eq!(haihot_event(&item, after).unwrap().state, State::Overdue);
+        item["presentation"] = json!({"status":"likely_completed"});
+        assert_eq!(haihot_event(&item, after).unwrap().state, State::Likely);
+    }
+
+    #[test]
+    fn distinguishes_credits_and_observations() {
+        let item = json!({"type":"reset_credit","id":"b","status":"confirmed","confirmationBasis":"receipt_review"});
+        let event = haihot_event(&item, at()).unwrap();
+        assert_eq!(event.kind, Kind::Credit);
+        assert_eq!(event.state, State::Observed);
+        assert!(!event.to_string().contains("额度重置"));
+        let banked =
+            json!({"id":"c","reset_type":"banked","announced_at":at(),"scheduled_for":null});
+        assert_eq!(codex_event(&banked, true, at()).unwrap().kind, Kind::Credit);
+    }
+
+    #[test]
+    fn rejects_invalid_times_and_terminal_controls() {
+        assert!(timestamp(&json!("2026-12-27T00:00:00")).is_err());
+        let item = json!({"type":"direct_reset","id":"a","status":"confirmed","scope":"\x1b[2J"});
+        assert!(haihot_event(&item, at()).is_err());
+        let reversed = json!({"type":"direct_reset","id":"a","status":"announced",
+            "schedule":{"from": at(), "through": at() - TimeDelta::minutes(1)}});
+        assert!(haihot_event(&reversed, at()).is_err());
+    }
+
+    #[test]
+    fn stale_or_degraded_monitor_is_flagged() {
+        let mut payload = json!({"checkedAt":at(),"current":null,"lastLanded":null});
+        assert!(
+            haihot(&payload, at() + TimeDelta::minutes(31))
+                .unwrap()
+                .warning
+                .is_some()
+        );
+        payload["monitor"] = json!({"status":"degraded"});
+        assert!(haihot(&payload, at()).unwrap().warning.is_some());
+    }
 }

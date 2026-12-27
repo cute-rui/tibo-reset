@@ -59,7 +59,8 @@ impl Honor {
         ensure!(valid_device_id(&self.device_id), "荣耀推送 device_id 无效");
         let key = match &self.api_key_file {
             Some(path) => fs::read_to_string(dir.join(path)).context("无法读取推送密钥文件")?,
-            None => env::var("PUSH_API_KEY").context("缺少 PUSH_API_KEY")?,
+            None => env::var("PUSH_API_KEY")
+                .map_err(|_| anyhow::anyhow!("缺少或无法读取 PUSH_API_KEY"))?,
         };
         Ok(Some(Client::new(&self.origin, key.trim_end())?))
     }
@@ -197,4 +198,55 @@ fn notifications(history: &History, reports: &Reports, honor: &Honor) -> Vec<Str
         }
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feed::{self, HAIHOT};
+    use serde_json::json;
+
+    fn feed_with(kind: &str) -> Reports {
+        let at = feed::now();
+        let report = feed::haihot(
+            &json!({
+                "checkedAt":at,
+                "current":{"id":"new","type":kind,"status":"announced"},
+                "lastLanded":{"id":"old","type":"direct_reset","status":"confirmed"}
+            }),
+            at,
+        )
+        .unwrap();
+        Reports::from([(HAIHOT, report)])
+    }
+
+    #[test]
+    fn first_contact_never_replays_the_previous_round() {
+        let reports = feed_with("direct_reset");
+        let history = History::new();
+        let mut honor = Honor::default();
+        assert!(notifications(&history, &reports, &honor).is_empty());
+        honor.notify_on_first_run = true;
+        let lines = notifications(&history, &reports, &honor);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("待确认"));
+    }
+
+    #[test]
+    fn credits_are_opt_in_and_bad_sources_are_silent() {
+        let mut reports = feed_with("reset_credit");
+        let history = History::from([(
+            HAIHOT.to_owned(),
+            Events {
+                current: None,
+                latest: reports[HAIHOT].events.latest.clone(),
+            },
+        )]);
+        let mut honor = Honor::default();
+        assert!(notifications(&history, &reports, &honor).is_empty());
+        honor.include_credits = true;
+        assert_eq!(notifications(&history, &reports, &honor).len(), 1);
+        reports.get_mut(HAIHOT).unwrap().warning = Some("stale");
+        assert!(notifications(&history, &reports, &honor).is_empty());
+    }
 }
